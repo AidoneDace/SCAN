@@ -56,7 +56,7 @@ li small{display:block;color:var(--mute)}
 const $ = id => document.getElementById(id);
 const KEY = 'inventaire', SN = 'Numéro de série';
 const scanCanvas = document.createElement('canvas'), ocrCanvas = document.createElement('canvas');
-let items = [], audio, reader, worker, previous = '', lastCode = '', lastTime = 0;
+let items = [], audio, reader, worker, previous = '', lastCode = '', lastTime = 0, proposed = null;
 try { items = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
 
 const say = t => $('msg').textContent = t;
@@ -81,6 +81,17 @@ function add(raw, method) {
   return true;
 }
 
+// Inscrit le numéro lu dans le champ : l’ajout attend le bouton « Ajouter »
+function propose(raw, method) {
+  const sn = raw.trim().toUpperCase(), field = $('sn');
+  if (document.activeElement === field || field.value === sn) return;
+  if (items.length && items[items.length - 1][SN] === sn) return; // vient d’être ajouté
+  if (items.some(i => i[SN] === sn)) { say(sn + ' est déjà dans la liste.'); return; }
+  field.value = sn;
+  proposed = { sn, method };
+  $('choix').replaceChildren(); beep(); say('Lu : ' + sn + '. Touchez Ajouter.');
+}
+
 function render() {
   $('count').textContent = items.length;
   $('export').disabled = $('clear').disabled = !items.length;
@@ -89,7 +100,11 @@ function render() {
     b.textContent = it[SN];
     small.textContent = [it.Type, it.Lieu, it.Date].filter(Boolean).join(', ');
     del.textContent = 'Supprimer';
-    del.onclick = () => { items.splice(n, 1); save(); render(); };
+    del.onclick = () => {
+      if (!confirm('Êtes-vous sûr de vouloir supprimer ' + it[SN] + ' ?')) return;
+      if (!confirm('Êtes-vous vraiment sûr ? ' + it[SN] + ' sera effacé définitivement.')) return;
+      items.splice(n, 1); save(); render();
+    };
     div.append(b, small); li.append(div, del);
     return li;
   }).reverse());
@@ -112,7 +127,7 @@ function scan() {
       const source = new ZXing.HTMLCanvasElementLuminanceSource(scanCanvas);
       const code = reader.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source))).getText();
       if (code === previous) { // deux lectures identiques pour éviter les erreurs
-        if (code !== lastCode || Date.now() - lastTime > 4000) add(code, 'code-barres');
+        if (code !== lastCode || Date.now() - lastTime > 4000) propose(code, 'code-barres');
         lastCode = code; lastTime = Date.now();
       }
       previous = code;
@@ -204,12 +219,8 @@ async function readOnce() {
   if (!reading) return;
   const read = [...scores.keys()].filter(v => !/^\d{10,11}$/.test(v)).sort((a, b) => scores.get(b) - scores.get(a));
   const sure = [...tags].filter(t => read.some(v => loose(v) === loose(t)));
-  if (sure.length) { // tag et code concordent : ajout automatique
-    $('choix').replaceChildren(); $('sn').value = '';
-    sure.forEach(t => add(t, 'Dell vérifié'));
-    return;
-  }
-  if (document.activeElement === $('sn')) return;
+  if (sure.length) { propose(sure[0], 'Dell vérifié'); return; } // tag et code concordent
+  if (proposed || document.activeElement === $('sn')) return;
   // un code seul peut être faux d’un chiffre : jamais proposé sans avoir lu le tag
   const found = read.length ? [...new Set([...read, ...tags])].slice(0, 4) : [];
   if (!found.length) {
@@ -230,6 +241,7 @@ $('ocr').onclick = async () => {
   if (reading) { stopReading(); say('Lecture arrêtée.'); return; }
   if (busy || !$('video').videoWidth) return;
   reading = busy = true;
+  proposed = null;
   $('ocr').textContent = 'Arrêter la lecture';
   $('choix').replaceChildren();
   say('Cadrez toute l’étiquette. Lecture en cours…');
@@ -247,7 +259,11 @@ $('ocr').onclick = async () => {
   busy = false;
 };
 
-$('add').onclick = () => { if (add($('sn').value, 'texte ou manuel')) { $('sn').value = ''; $('choix').replaceChildren(); } };
+$('add').onclick = () => {
+  const method = proposed && proposed.sn === $('sn').value ? proposed.method : 'texte ou manuel';
+  if (add($('sn').value, method)) { $('sn').value = ''; $('choix').replaceChildren(); proposed = null; }
+};
+$('sn').oninput = () => { proposed = null; };
 
 $('export').onclick = () => {
   const sheet = XLSX.utils.json_to_sheet(items);
@@ -258,7 +274,9 @@ $('export').onclick = () => {
 };
 
 $('clear').onclick = () => {
-  if (confirm('Effacer toute la liste ? Téléchargez d’abord le fichier Excel.')) { items = []; save(); render(); }
+  if (!confirm('Vider toute la liste ? Pensez à télécharger le fichier Excel avant.')) return;
+  if (!confirm('Êtes-vous vraiment sûr ? ' + items.length + ' appareil(s) seront effacés définitivement.')) return;
+  items = []; save(); render();
 };
 
 render();
