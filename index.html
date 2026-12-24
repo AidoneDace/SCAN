@@ -2,57 +2,88 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Scan des numéros de série</title>
 <style>
-:root{--bg:#eef2f3;--card:#fff;--ink:#12272e;--mute:#566a71;--line:#c9d5d8;--acc:#006d77;--on:#fff;--mark:#ffd60a}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e1a1e;--card:#172a30;--ink:#e8f1f2;--mute:#9db3b9;--line:#30474e;--acc:#5cc8cf;--on:#06262a}}
+:root{--bg:#f2f4f8;--card:#fff;--ink:#152033;--mute:#5d6a80;--line:#dde2ec;--acc:#3346d3;--on:#fff;--soft:#e8ebfd;--bad:#c62f3c;--mark:#ffd60a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e1220;--card:#181e30;--ink:#edf0f8;--mute:#9aa5bd;--line:#2b334a;--acc:#8c9bff;--on:#0e1220;--soft:#242c4a;--bad:#ff7a85}}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:520px;padding:12px;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-h1{font-size:1.3rem;margin:4px 0 12px}
-#cam{position:relative;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden}
+[hidden]{display:none!important}
+body{margin:0 auto;max-width:520px;padding:env(safe-area-inset-top) 14px calc(90px + env(safe-area-inset-bottom));font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;justify-content:space-between;padding:16px 2px}
+h1{font-size:1.6rem;margin:0;letter-spacing:-.02em}
+h2{font-size:1rem;margin:22px 0 8px}
+.badge{background:var(--soft);color:var(--acc);font-weight:700;border-radius:99px;padding:5px 14px}
+#cam{position:relative;aspect-ratio:4/3;background:#000;border-radius:20px;overflow:hidden}
 video{width:100%;height:100%;object-fit:cover}
-#zone{position:absolute;left:5%;width:90%;top:30%;height:40%;border:3px solid var(--mark);border-radius:6px}
-button,input,select{font:inherit;color:inherit;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--card);min-width:0}
-button.p{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+#zone{position:absolute;left:5%;width:90%;top:30%;height:40%;border:3px solid var(--mark);border-radius:12px}
+button,input,select{font:inherit;color:inherit;padding:13px;border-radius:12px;border:1px solid var(--line);background:var(--card);min-width:0;width:100%}
+button{font-weight:600}
+button.p{background:var(--acc);border-color:var(--acc);color:var(--on)}
+button.d{color:var(--bad)}
 button:disabled{opacity:.45}
 .row{display:flex;gap:8px;margin-top:8px}
 .row>*{flex:1}
-#msg{min-height:1.4em;color:var(--mute);margin:8px 0 0}
+.panel{background:var(--card);border-radius:20px;padding:14px;margin-top:12px;box-shadow:0 4px 16px #0000000f}
 ul{list-style:none;padding:0}
-li{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border-bottom:1px solid var(--line);padding:8px 10px}
-li b{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
-li small{display:block;color:var(--mute)}
+li{display:flex;flex-wrap:wrap;gap:10px;background:var(--card);border-radius:18px;padding:12px;margin-bottom:10px;box-shadow:0 4px 16px #0000000f}
+li img{width:64px;height:48px;object-fit:cover;border-radius:8px}
 li div{flex:1;min-width:0}
-li img{width:64px;height:48px;object-fit:cover;border-radius:4px;flex:none}
-#viewer{position:fixed;inset:0;background:#000d;display:flex;align-items:center;z-index:9}
-#viewer[hidden]{display:none}
+li b{font:700 1.1rem ui-monospace,monospace;overflow-wrap:anywhere}
+li small,li em{display:block;color:var(--mute)}
+li .row{flex:1 0 100%;margin:0}
+li .row button{padding:8px}
+.big{font-size:3.2rem;font-weight:800;line-height:1;color:var(--acc)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tiles div{background:var(--card);border-radius:18px;padding:14px}
+.tiles b{display:block;font-size:2rem;color:var(--acc)}
+.bar{margin:8px 0}
+.bar span{display:flex;justify-content:space-between;gap:8px}
+.bar i{display:block;height:8px;border-radius:9px;background:var(--acc)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);z-index:5}
+nav button{border:0;color:var(--mute)}
+nav button[aria-current=true]{background:var(--soft);color:var(--acc)}
+#viewer,#editor{position:fixed;inset:0;background:#000c;z-index:9;display:flex;align-items:center;justify-content:center;padding:14px}
+#editor{z-index:8}
+#editor>div{width:100%;max-width:492px;max-height:100%;overflow:auto;margin:0}
 #viewer img{width:100%;max-height:100%;object-fit:contain}
+#ephoto{width:100%;border-radius:12px}
 </style>
 </head>
 <body>
-<h1>Scan des numéros de série</h1>
+<header><h1>Inventaire</h1><span class="badge"><span id="count">0</span> appareil(s)</span></header>
+<section id="scan">
 <div id="cam"><video id="video" playsinline muted autoplay></video><div id="zone"></div></div>
 <p id="msg" role="status">Choisissez le type et le lieu, puis démarrez la caméra.</p>
-<div class="row">
-  <select id="type" aria-label="Type d’appareil"><option>PC portable</option><option>PC fixe</option><option>Écran</option><option>Imprimante</option><option>Autre</option></select>
-  <input id="lieu" placeholder="Lieu ou note">
-</div>
-<div class="row">
-  <button class="p" id="start">Démarrer la caméra</button>
-  <button id="ocr" disabled>Lire le texte</button>
-</div>
+<div class="row"><button class="p" id="start">Démarrer la caméra</button><button id="ocr" disabled>Lire le texte</button></div>
 <div class="row" id="choix" style="flex-wrap:wrap"></div>
-<div class="row">
-  <input id="sn" placeholder="Numéro de série" autocapitalize="characters" autocomplete="off">
-  <button class="p" id="add" style="flex:0 0 auto">Ajouter</button>
+<div class="panel">
+<input id="sn" placeholder="Numéro de série" autocapitalize="characters" autocomplete="off">
+<div class="row"><select id="type" aria-label="Type d’appareil"><option>PC</option><option>Écran</option><option>Imprimante</option><option>Réseau</option><option>Téléphone</option><option>Autre</option></select><input id="lieu" placeholder="Lieu"></div>
+<div class="row"><input id="note" placeholder="Note sur l’état (ex. écran rayé)"></div>
+<div class="row"><button class="p" id="add">Ajouter</button></div>
 </div>
-<div class="row">
-  <button class="p" id="export">Télécharger Excel</button>
-  <button id="clear">Vider la liste</button>
-</div>
-<p><span id="count">0</span> appareil(s) dans la liste</p>
+</section>
+<section id="liste" hidden>
+<input id="search" type="search" placeholder="Rechercher un numéro, un lieu, une note">
 <ul id="list"></ul>
+<button class="p" id="export">Télécharger Excel</button>
+<div class="row"><button id="mail">Envoyer par e-mail</button></div>
+<div class="row"><button class="d" id="clear">Vider la liste</button></div>
+</section>
+<section id="dash" hidden>
+<div class="panel"><div class="big" id="total">0</div>appareil(s) enregistré(s)</div>
+<h2>Par type</h2><div class="tiles" id="types"></div>
+<h2>Par lieu</h2><div class="panel" id="lieux"></div>
+</section>
+<nav><button data-tab="scan" aria-current="true">Scanner</button><button data-tab="liste">Liste</button><button data-tab="dash">Bilan</button></nav>
+<div id="editor" hidden><div class="panel">
+<img id="ephoto" alt="Photo de l’étiquette" hidden>
+<div class="row"><input id="esn" aria-label="Numéro de série" autocapitalize="characters" autocomplete="off"></div>
+<div class="row"><select id="etype" aria-label="Type"></select><input id="elieu" placeholder="Lieu"></div>
+<div class="row"><input id="enote" placeholder="Note sur l’état"></div>
+<div class="row"><button id="ecancel">Annuler</button><button class="p" id="esave">Enregistrer</button></div>
+</div></div>
 <div id="viewer" hidden><img alt="Photo de l’étiquette"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
@@ -64,6 +95,7 @@ const KEY = 'inventaire', SN = 'Numéro de série';
 const scanCanvas = document.createElement('canvas'), ocrCanvas = document.createElement('canvas');
 let items = [], audio, reader, worker, previous = '', lastCode = '', lastTime = 0, proposed = null, shot = '';
 try { items = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+items.forEach(i => { if (/^PC /.test(i.Type)) i.Type = 'PC'; });
 
 const say = t => $('msg').textContent = t;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} };
@@ -102,7 +134,8 @@ function add(raw, method, picture) {
   const sn = raw.trim().toUpperCase();
   if (!sn) return false;
   if (duplicate(sn)) return false;
-  items.push({ [SN]: sn, Type: $('type').value, Lieu: $('lieu').value, Date: new Date().toLocaleString('fr-FR'), Saisie: method });
+  items.push({ [SN]: sn, Type: $('type').value, Lieu: $('lieu').value, Date: new Date().toLocaleString('fr-FR'), Saisie: method, Note: $('note').value.trim() });
+  $('note').value = '';
   lastSn = sn; lastSeen = Date.now();
   if (picture) photos('readwrite', st => st.put(picture, sn)).catch(() => {});
   save(); render(); beep(); say('Ajouté : ' + sn);
@@ -146,33 +179,84 @@ function propose(raw, method, view) {
   $('choix').replaceChildren(); beep(); say('Lu : ' + sn + '. Touchez Ajouter.');
 }
 
-function render() {
-  $('count').textContent = items.length;
-  $('export').disabled = $('clear').disabled = !items.length;
-  $('list').replaceChildren(...items.map((it, n) => {
-    const [li, div, b, small, del] = ['li', 'div', 'b', 'small', 'button'].map(t => document.createElement(t));
-    b.textContent = it[SN];
-    small.textContent = [it.Type, it.Lieu, it.Date].filter(Boolean).join(', ');
-    del.textContent = 'Supprimer';
-    del.onclick = () => {
-      if (!confirm('Êtes-vous sûr de vouloir supprimer ' + it[SN] + ' ?')) return;
-      if (!confirm('Êtes-vous vraiment sûr ? ' + it[SN] + ' sera effacé définitivement.')) return;
-      photos('readwrite', st => st.delete(it[SN])).catch(() => {});
-      items.splice(n, 1); save(); render();
-    };
-    const img = document.createElement('img');
-    img.alt = 'Photo de ' + it[SN]; img.hidden = true;
-    img.onclick = () => { $('viewer').firstElementChild.src = img.src; $('viewer').hidden = false; };
-    photos('readonly', st => st.get(it[SN])).then(url => { if (url) { img.src = url; img.hidden = false; } }).catch(() => {});
-    div.append(b, small); li.append(img, div, del);
-    return li;
-  }).reverse());
+const make = (tag, text) => { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; };
+const getPhoto = sn => photos('readonly', st => st.get(sn)).catch(() => '');
+const showPhoto = (img, sn) => { img.hidden = true; getPhoto(sn).then(url => { if (url) { img.src = url; img.hidden = false; } }); };
+const zoomPhoto = e => { $('viewer').firstElementChild.src = e.target.src; $('viewer').hidden = false; };
+
+function card(it) {
+  const li = make('li'), img = make('img'), div = make('div'), row = make('div');
+  const edit = make('button', 'Modifier'), del = make('button', 'Supprimer');
+  img.alt = 'Photo de ' + it[SN]; img.onclick = zoomPhoto; showPhoto(img, it[SN]);
+  div.append(make('b', it[SN]), make('small', [it.Type, it.Lieu, it.Date].filter(Boolean).join(', ')), make('em', it.Note || ''));
+  row.className = 'row'; del.className = 'd';
+  edit.onclick = () => openEditor(it);
+  del.onclick = () => {
+    if (!confirm('Êtes-vous sûr de vouloir supprimer ' + it[SN] + ' ?')) return;
+    if (!confirm('Êtes-vous vraiment sûr ? ' + it[SN] + ' sera effacé définitivement.')) return;
+    photos('readwrite', st => st.delete(it[SN])).catch(() => {});
+    items.splice(items.indexOf(it), 1); save(); render();
+  };
+  row.append(edit, del); li.append(img, div, row);
+  return li;
 }
+
+function tally(key) {
+  const counts = new Map();
+  items.forEach(i => { const v = i[key] || 'Non renseigné'; counts.set(v, (counts.get(v) || 0) + 1); });
+  return [...counts].sort((a, b) => b[1] - a[1]);
+}
+
+function render() {
+  ready = null;
+  $('count').textContent = $('total').textContent = items.length;
+  $('export').disabled = $('mail').disabled = $('clear').disabled = !items.length;
+  const q = $('search').value.trim().toUpperCase();
+  $('list').replaceChildren(...items.filter(i => [i[SN], i.Type, i.Lieu, i.Note].join(' ').toUpperCase().includes(q)).map(card).reverse());
+  $('types').replaceChildren(...tally('Type').map(([name, n]) => { const tile = make('div', name); tile.prepend(make('b', n)); return tile; }));
+  $('lieux').replaceChildren(...tally('Lieu').map(([name, n]) => {
+    const bar = make('div'), label = make('span'), line = make('i');
+    bar.className = 'bar'; label.append(make('span', name), make('b', n));
+    line.style.width = 100 * n / items.length + '%';
+    bar.append(label, line);
+    return bar;
+  }));
+}
+
+let edited = null;
+function openEditor(it) {
+  edited = it;
+  $('esn').value = it[SN]; $('etype').value = it.Type; $('elieu').value = it.Lieu || ''; $('enote').value = it.Note || '';
+  showPhoto($('ephoto'), it[SN]);
+  $('editor').hidden = false;
+}
+$('etype').innerHTML = $('type').innerHTML;
+$('ephoto').onclick = zoomPhoto;
+$('ecancel').onclick = () => { $('editor').hidden = true; };
+$('esave').onclick = async () => {
+  const sn = $('esn').value.trim().toUpperCase(), old = edited[SN];
+  if (!sn) return;
+  if (items.some(i => i !== edited && i[SN] === sn)) return alert(sn + ' est déjà dans la liste.');
+  if (sn !== old) { // la photo suit le numéro corrigé
+    const url = await getPhoto(old);
+    if (url) await photos('readwrite', st => st.put(url, sn)).then(() => photos('readwrite', st => st.delete(old))).catch(() => {});
+  }
+  Object.assign(edited, { [SN]: sn, Type: $('etype').value, Lieu: $('elieu').value.trim(), Note: $('enote').value.trim() });
+  save(); render(); $('editor').hidden = true;
+};
+$('search').oninput = () => render();
+
+const tabs = document.querySelectorAll('nav button');
+tabs.forEach(tab => tab.onclick = () => {
+  tabs.forEach(t => { t.setAttribute('aria-current', t === tab); $(t.dataset.tab).hidden = t !== tab; });
+  if (tab.dataset.tab !== 'scan') stopReading();
+  else if ($('video').srcObject) $('video').play().catch(() => {});
+});
 
 // Découpe la zone du cadre jaune dans l’image de la caméra
 function grab(canvas, zoom) {
   const v = $('video'), box = $('cam');
-  if (!v.videoWidth) return false;
+  if (!v.videoWidth || !box.clientWidth) return false;
   const scale = Math.max(box.clientWidth / v.videoWidth, box.clientHeight / v.videoHeight);
   const w = box.clientWidth * 0.9 / scale, h = box.clientHeight * 0.4 / scale;
   canvas.width = w * zoom; canvas.height = h * zoom;
@@ -328,23 +412,41 @@ $('add').onclick = () => {
 };
 $('sn').oninput = () => { proposed = null; if (!$('sn').value) shot = ''; };
 
+let ready = null;
+async function buildFile() {
+  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('Inventaire');
+  const widths = [28, 12, 22, 30, 20, 18];
+  sheet.columns = [...[SN, 'Type', 'Lieu', 'Note', 'Date', 'Saisie'].map((k, i) => ({ header: k, key: k, width: widths[i] })), { header: 'Photo', width: 34 }];
+  for (const item of items) {
+    const row = sheet.addRow(item), url = await getPhoto(item[SN]);
+    if (!url) continue;
+    row.height = 135;
+    sheet.addImage(book.addImage({ base64: url, extension: 'jpeg' }), { tl: { col: 6, row: row.number - 1 }, ext: { width: 240, height: 180 } });
+  }
+  return new File([await book.xlsx.writeBuffer()], 'inventaire_' + new Date().toISOString().slice(0, 10) + '.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function download(file) {
+  const link = make('a');
+  link.href = URL.createObjectURL(file); link.download = file.name; link.click();
+}
 $('export').onclick = async () => {
+  try { download(await buildFile()); } catch (e) { alert('L’export a échoué. Vérifiez la connexion.'); }
+};
+$('mail').onclick = async () => {
+  const retry = !!ready;
+  let file;
   try {
-    const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('Inventaire');
-    const widths = [28, 14, 22, 20, 18];
-    sheet.columns = [...[SN, 'Type', 'Lieu', 'Date', 'Saisie'].map((k, i) => ({ header: k, key: k, width: widths[i] })), { header: 'Photo', width: 34 }];
-    for (const item of items) {
-      const row = sheet.addRow(item);
-      const url = await photos('readonly', st => st.get(item[SN])).catch(() => '');
-      if (!url) continue;
-      row.height = 135;
-      sheet.addImage(book.addImage({ base64: url, extension: 'jpeg' }), { tl: { col: 5, row: row.number - 1 }, ext: { width: 240, height: 180 } });
-    }
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([await book.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    link.download = 'inventaire_' + new Date().toISOString().slice(0, 10) + '.xlsx';
-    link.click();
-  } catch (e) { say('L’export a échoué. Vérifiez la connexion et réessayez.'); }
+    file = ready || await buildFile();
+    ready = null;
+    if (!navigator.canShare?.({ files: [file] })) throw new TypeError();
+    await navigator.share({ files: [file], title: 'Inventaire' });
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    if (!file) return alert('La préparation du fichier a échoué.');
+    if (e.name === 'NotAllowedError' && !retry) { ready = file; return alert('Fichier prêt : touchez à nouveau « Envoyer par e-mail ».'); }
+    alert('Partage direct impossible : le fichier va être téléchargé, joignez-le à votre e-mail.');
+    download(file);
+  }
 };
 
 $('clear').onclick = () => {
