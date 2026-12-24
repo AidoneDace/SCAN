@@ -23,6 +23,11 @@ ul{list-style:none;padding:0}
 li{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border-bottom:1px solid var(--line);padding:8px 10px}
 li b{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 li small{display:block;color:var(--mute)}
+li div{flex:1;min-width:0}
+li img{width:64px;height:48px;object-fit:cover;border-radius:4px;flex:none}
+#viewer{position:fixed;inset:0;background:#000d;display:flex;align-items:center;z-index:9}
+#viewer[hidden]{display:none}
+#viewer img{width:100%;max-height:100%;object-fit:contain}
 </style>
 </head>
 <body>
@@ -48,47 +53,96 @@ li small{display:block;color:var(--mute)}
 </div>
 <p><span id="count">0</span> appareil(s) dans la liste</p>
 <ul id="list"></ul>
+<div id="viewer" hidden><img alt="Photo de l’étiquette"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const KEY = 'inventaire', SN = 'Numéro de série';
 const scanCanvas = document.createElement('canvas'), ocrCanvas = document.createElement('canvas');
-let items = [], audio, reader, worker, previous = '', lastCode = '', lastTime = 0, proposed = null;
+let items = [], audio, reader, worker, previous = '', lastCode = '', lastTime = 0, proposed = null, shot = '';
 try { items = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
 
 const say = t => $('msg').textContent = t;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} };
 
-function beep() {
+let lastSn = '', lastSeen = 0;
+
+// Vrai tant que la caméra voit encore le même numéro, pour ne pas répéter l’alerte
+function stillInView(sn) {
+  const same = sn === lastSn && Date.now() - lastSeen < 10000;
+  lastSn = sn; lastSeen = Date.now();
+  return same;
+}
+
+// Prévient qu’un numéro est déjà enregistré
+function duplicate(sn) {
+  const item = items.find(i => i[SN] === sn);
+  if (!item) return false;
+  say('Déjà dans la liste : ' + sn);
+  beep(220);
+  alert('Attention, ' + sn + ' est déjà dans la liste.\nAjouté le ' + item.Date + (item.Lieu ? ' (' + item.Lieu + ')' : '') + '.');
+  lastSn = sn; lastSeen = Date.now();
+  return true;
+}
+
+function beep(pitch = 880) {
   if (navigator.vibrate) navigator.vibrate(100);
   if (!audio) return;
   const o = audio.createOscillator();
   o.connect(audio.destination);
-  o.frequency.value = 880;
+  o.frequency.value = pitch;
   o.start();
   o.stop(audio.currentTime + 0.12);
 }
 
-function add(raw, method) {
+function add(raw, method, picture) {
   const sn = raw.trim().toUpperCase();
   if (!sn) return false;
-  if (items.some(i => i[SN] === sn)) { say(sn + ' est déjà dans la liste.'); return false; }
+  if (duplicate(sn)) return false;
   items.push({ [SN]: sn, Type: $('type').value, Lieu: $('lieu').value, Date: new Date().toLocaleString('fr-FR'), Saisie: method });
+  lastSn = sn; lastSeen = Date.now();
+  if (picture) photos('readwrite', st => st.put(picture, sn)).catch(() => {});
   save(); render(); beep(); say('Ajouté : ' + sn);
   return true;
 }
 
+// Photo de ce que montre la caméra
+const photoCanvas = document.createElement('canvas');
+function snapshot() {
+  const v = $('video'), box = $('cam');
+  if (!v.videoWidth) return '';
+  const scale = Math.max(box.clientWidth / v.videoWidth, box.clientHeight / v.videoHeight);
+  const w = box.clientWidth / scale, h = box.clientHeight / scale;
+  photoCanvas.width = 800; photoCanvas.height = 600;
+  photoCanvas.getContext('2d').drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, 800, 600);
+  return photoCanvas.toDataURL('image/jpeg', 0.7);
+}
+
+// Les photos sont rangées dans la base du navigateur, par numéro de série
+const database = new Promise((ok, ko) => {
+  const r = indexedDB.open('scan-photos', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('photos');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => ko(r.error);
+});
+async function photos(mode, action) {
+  const store = (await database).transaction('photos', mode).objectStore('photos');
+  return new Promise((ok, ko) => { const r = action(store); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+}
+$('viewer').onclick = () => { $('viewer').hidden = true; };
+
 // Inscrit le numéro lu dans le champ : l’ajout attend le bouton « Ajouter »
-function propose(raw, method) {
+function propose(raw, method, view) {
   const sn = raw.trim().toUpperCase(), field = $('sn');
   if (document.activeElement === field || field.value === sn) return;
-  if (items.length && items[items.length - 1][SN] === sn) return; // vient d’être ajouté
-  if (items.some(i => i[SN] === sn)) { say(sn + ' est déjà dans la liste.'); return; }
+  const same = stillInView(sn);
+  if (items.some(i => i[SN] === sn)) { if (!same) duplicate(sn); return; }
   field.value = sn;
   proposed = { sn, method };
+  shot = view || snapshot();
   $('choix').replaceChildren(); beep(); say('Lu : ' + sn + '. Touchez Ajouter.');
 }
 
@@ -103,9 +157,14 @@ function render() {
     del.onclick = () => {
       if (!confirm('Êtes-vous sûr de vouloir supprimer ' + it[SN] + ' ?')) return;
       if (!confirm('Êtes-vous vraiment sûr ? ' + it[SN] + ' sera effacé définitivement.')) return;
+      photos('readwrite', st => st.delete(it[SN])).catch(() => {});
       items.splice(n, 1); save(); render();
     };
-    div.append(b, small); li.append(div, del);
+    const img = document.createElement('img');
+    img.alt = 'Photo de ' + it[SN]; img.hidden = true;
+    img.onclick = () => { $('viewer').firstElementChild.src = img.src; $('viewer').hidden = false; };
+    photos('readonly', st => st.get(it[SN])).then(url => { if (url) { img.src = url; img.hidden = false; } }).catch(() => {});
+    div.append(b, small); li.append(img, div, del);
     return li;
   }).reverse());
 }
@@ -209,8 +268,10 @@ const stopReading = () => { reading = false; $('ocr').textContent = 'Lire le tex
 
 async function readOnce() {
   const scores = new Map(), tags = new Set();
+  let view = '';
   for (const binary of [false, true]) {
     grab(ocrCanvas, 1);
+    view = snapshot();
     const { data } = await worker.recognize(clean(ocrCanvas, binary));
     const text = data.text.toUpperCase();
     for (const code of text.match(/\b\d{10,11}\b/g) || []) if (dellTag(code)) tags.add(dellTag(code));
@@ -219,7 +280,7 @@ async function readOnce() {
   if (!reading) return;
   const read = [...scores.keys()].filter(v => !/^\d{10,11}$/.test(v)).sort((a, b) => scores.get(b) - scores.get(a));
   const sure = [...tags].filter(t => read.some(v => loose(v) === loose(t)));
-  if (sure.length) { propose(sure[0], 'Dell vérifié'); return; } // tag et code concordent
+  if (sure.length) { propose(sure[0], 'Dell vérifié', view); return; } // tag et code concordent
   if (proposed || document.activeElement === $('sn')) return;
   // un code seul peut être faux d’un chiffre : jamais proposé sans avoir lu le tag
   const found = read.length ? [...new Set([...read, ...tags])].slice(0, 4) : [];
@@ -227,7 +288,9 @@ async function readOnce() {
     if (tags.size) say('Ligne « Service Tag » non lue : cadrez toute l’étiquette.');
     return;
   }
+  if (items.some(i => i[SN] === found[0])) { if (!stillInView(found[0])) duplicate(found[0]); return; }
   $('sn').value = found[0];
+  shot = view;
   $('choix').replaceChildren(...found.map(v => {
     const button = document.createElement('button');
     button.textContent = v;
@@ -261,21 +324,33 @@ $('ocr').onclick = async () => {
 
 $('add').onclick = () => {
   const method = proposed && proposed.sn === $('sn').value ? proposed.method : 'texte ou manuel';
-  if (add($('sn').value, method)) { $('sn').value = ''; $('choix').replaceChildren(); proposed = null; }
+  if (add($('sn').value, method, shot || snapshot())) { $('sn').value = ''; $('choix').replaceChildren(); proposed = null; shot = ''; }
 };
-$('sn').oninput = () => { proposed = null; };
+$('sn').oninput = () => { proposed = null; if (!$('sn').value) shot = ''; };
 
-$('export').onclick = () => {
-  const sheet = XLSX.utils.json_to_sheet(items);
-  sheet['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 22 }, { wch: 20 }, { wch: 16 }];
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, 'Inventaire');
-  XLSX.writeFile(book, 'inventaire_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+$('export').onclick = async () => {
+  try {
+    const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('Inventaire');
+    const widths = [28, 14, 22, 20, 18];
+    sheet.columns = [...[SN, 'Type', 'Lieu', 'Date', 'Saisie'].map((k, i) => ({ header: k, key: k, width: widths[i] })), { header: 'Photo', width: 34 }];
+    for (const item of items) {
+      const row = sheet.addRow(item);
+      const url = await photos('readonly', st => st.get(item[SN])).catch(() => '');
+      if (!url) continue;
+      row.height = 135;
+      sheet.addImage(book.addImage({ base64: url, extension: 'jpeg' }), { tl: { col: 5, row: row.number - 1 }, ext: { width: 240, height: 180 } });
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([await book.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    link.download = 'inventaire_' + new Date().toISOString().slice(0, 10) + '.xlsx';
+    link.click();
+  } catch (e) { say('L’export a échoué. Vérifiez la connexion et réessayez.'); }
 };
 
 $('clear').onclick = () => {
   if (!confirm('Vider toute la liste ? Pensez à télécharger le fichier Excel avant.')) return;
   if (!confirm('Êtes-vous vraiment sûr ? ' + items.length + ' appareil(s) seront effacés définitivement.')) return;
+  photos('readwrite', st => st.clear()).catch(() => {});
   items = []; save(); render();
 };
 
