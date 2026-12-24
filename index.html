@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan des numéros de série</title>
+<style>
+:root{--bg:#eef2f3;--card:#fff;--ink:#12272e;--mute:#566a71;--line:#c9d5d8;--acc:#006d77;--on:#fff;--mark:#ffd60a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e1a1e;--card:#172a30;--ink:#e8f1f2;--mute:#9db3b9;--line:#30474e;--acc:#5cc8cf;--on:#06262a}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;padding:12px;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+h1{font-size:1.3rem;margin:4px 0 12px}
+#cam{position:relative;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover}
+#zone{position:absolute;left:5%;width:90%;top:30%;height:40%;border:3px solid var(--mark);border-radius:6px}
+button,input,select{font:inherit;color:inherit;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--card);min-width:0}
+button.p{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.45}
+.row{display:flex;gap:8px;margin-top:8px}
+.row>*{flex:1}
+#msg{min-height:1.4em;color:var(--mute);margin:8px 0 0}
+ul{list-style:none;padding:0}
+li{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border-bottom:1px solid var(--line);padding:8px 10px}
+li b{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+li small{display:block;color:var(--mute)}
+</style>
+</head>
+<body>
+<h1>Scan des numéros de série</h1>
+<div id="cam"><video id="video" playsinline muted autoplay></video><div id="zone"></div></div>
+<p id="msg" role="status">Choisissez le type et le lieu, puis démarrez la caméra.</p>
+<div class="row">
+  <select id="type" aria-label="Type d’appareil"><option>PC portable</option><option>PC fixe</option><option>Écran</option><option>Imprimante</option><option>Autre</option></select>
+  <input id="lieu" placeholder="Lieu ou note">
+</div>
+<div class="row">
+  <button class="p" id="start">Démarrer la caméra</button>
+  <button id="ocr" disabled>Lire le texte</button>
+</div>
+<div class="row" id="choix" style="flex-wrap:wrap"></div>
+<div class="row">
+  <input id="sn" placeholder="Numéro de série" autocapitalize="characters" autocomplete="off">
+  <button class="p" id="add" style="flex:0 0 auto">Ajouter</button>
+</div>
+<div class="row">
+  <button class="p" id="export">Télécharger Excel</button>
+  <button id="clear">Vider la liste</button>
+</div>
+<p><span id="count">0</span> appareil(s) dans la liste</p>
+<ul id="list"></ul>
+
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'inventaire', SN = 'Numéro de série';
+const scanCanvas = document.createElement('canvas'), ocrCanvas = document.createElement('canvas');
+let items = [], audio, reader, worker, previous = '', lastCode = '', lastTime = 0;
+try { items = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+
+const say = t => $('msg').textContent = t;
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} };
+
+function beep() {
+  if (navigator.vibrate) navigator.vibrate(100);
+  if (!audio) return;
+  const o = audio.createOscillator();
+  o.connect(audio.destination);
+  o.frequency.value = 880;
+  o.start();
+  o.stop(audio.currentTime + 0.12);
+}
+
+function add(raw, method) {
+  const sn = raw.trim().toUpperCase();
+  if (!sn) return false;
+  if (items.some(i => i[SN] === sn)) { say(sn + ' est déjà dans la liste.'); return false; }
+  items.push({ [SN]: sn, Type: $('type').value, Lieu: $('lieu').value, Date: new Date().toLocaleString('fr-FR'), Saisie: method });
+  save(); render(); beep(); say('Ajouté : ' + sn);
+  return true;
+}
+
+function render() {
+  $('count').textContent = items.length;
+  $('export').disabled = $('clear').disabled = !items.length;
+  $('list').replaceChildren(...items.map((it, n) => {
+    const [li, div, b, small, del] = ['li', 'div', 'b', 'small', 'button'].map(t => document.createElement(t));
+    b.textContent = it[SN];
+    small.textContent = [it.Type, it.Lieu, it.Date].filter(Boolean).join(', ');
+    del.textContent = 'Supprimer';
+    del.onclick = () => { items.splice(n, 1); save(); render(); };
+    div.append(b, small); li.append(div, del);
+    return li;
+  }).reverse());
+}
+
+// Découpe la zone du cadre jaune dans l’image de la caméra
+function grab(canvas, zoom) {
+  const v = $('video'), box = $('cam');
+  if (!v.videoWidth) return false;
+  const scale = Math.max(box.clientWidth / v.videoWidth, box.clientHeight / v.videoHeight);
+  const w = box.clientWidth * 0.9 / scale, h = box.clientHeight * 0.4 / scale;
+  canvas.width = w * zoom; canvas.height = h * zoom;
+  canvas.getContext('2d').drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
+  return true;
+}
+
+function scan() {
+  try {
+    if (grab(scanCanvas, 1)) {
+      const source = new ZXing.HTMLCanvasElementLuminanceSource(scanCanvas);
+      const code = reader.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source))).getText();
+      if (code === previous) { // deux lectures identiques pour éviter les erreurs
+        if (code !== lastCode || Date.now() - lastTime > 4000) add(code, 'code-barres');
+        lastCode = code; lastTime = Date.now();
+      }
+      previous = code;
+    }
+  } catch (e) {} // aucun code dans cette image
+  setTimeout(scan, 200);
+}
+
+$('start').onclick = async () => {
+  try {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    reader = new ZXing.MultiFormatReader();
+    reader.setHints(new Map([[ZXing.DecodeHintType.TRY_HARDER, true]]));
+    $('video').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    $('cam').onclick = () => $('video').play();
+    await $('video').play().catch(() => {}); // un refus de lecture ne doit pas bloquer le démarrage
+    const track = $('video').srcObject.getVideoTracks()[0];
+    const zoom = track.getCapabilities?.().zoom; // permet de rester net, sans coller l’étiquette
+    if (zoom) track.applyConstraints({ advanced: [{ zoom: Math.min(2, zoom.max) }] }).catch(() => {});
+    $('start').hidden = true; $('ocr').disabled = false;
+    say($('video').paused ? 'Touchez l’image pour lancer la vidéo.' : 'Placez un seul code-barres dans le cadre jaune.');
+    scan();
+  } catch (e) {
+    say(e.name === 'NotAllowedError'
+      ? 'Caméra refusée. Ouvrez la page dans Safari ou Chrome, via son adresse https://, puis touchez Autoriser.'
+      : 'Démarrage impossible (' + e.name + '). Vérifiez le HTTPS et la connexion.');
+  }
+};
+
+// Niveaux de gris (ou noir et blanc), texte foncé sur fond clair, avec une marge
+function clean(src, binary) {
+  const W = 1200, H = Math.round(src.height * W / src.width), pad = 30;
+  const c = document.createElement('canvas');
+  c.width = W + 2 * pad; c.height = H + 2 * pad;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(src, pad, pad, W, H);
+  const img = x.getImageData(pad, pad, W, H), d = img.data, n = W * H;
+  const g = new Uint8Array(n), hist = new Array(256).fill(0);
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+    hist[g[i]]++; sum += g[i];
+  }
+  let count = 0, part = 0, best = 0, limit = 128; // seuil d’Otsu
+  for (let t = 0; t < 255; t++) {
+    count += hist[t]; part += t * hist[t];
+    if (!count || count === n) continue;
+    const diff = part / count - (sum - part) / (n - count), score = count * (n - count) * diff * diff;
+    if (score > best) { best = score; limit = t; }
+  }
+  const invert = hist.slice(0, limit + 1).reduce((a, v) => a + v, 0) > n / 2;
+  for (let i = 0; i < n; i++) {
+    let v = binary ? (g[i] > limit ? 255 : 0) : g[i];
+    if (invert) v = 255 - v;
+    d[4 * i] = d[4 * i + 1] = d[4 * i + 2] = v;
+  }
+  x.putImageData(img, pad, pad);
+  return c;
+}
+
+// Dell : l’Express Service Code est le Service Tag converti en base 10
+const dellTag = code => { const t = Number(code).toString(36).toUpperCase(); return t.length === 7 ? t : ''; };
+// Assimile les caractères que la lecture confond souvent
+const loose = t => t.replace(/[OQD]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
+
+// Repère les numéros probables, en priorité ceux précédés de S/N ou Service Tag
+function collect(text, scores) {
+  const note = (v, points) => scores.set(v, (scores.get(v) || 0) + points);
+  for (const line of text.split('\n')) {
+    const tagged = /(S ?\/ ?N|\bSN\b|SERIAL( ?NUMBER| ?NO\b)?|SERVICE TAG)[ :.]*([A-Z0-9\/-]{4,})/.exec(line);
+    if (tagged) note(tagged[3], 3);
+    else line.split(/[^A-Z0-9-]+/).filter(t => t.length >= 5 && /\d/.test(t)).forEach(t => note(t, 1));
+  }
+}
+
+let reading = false, busy = false;
+const stopReading = () => { reading = false; $('ocr').textContent = 'Lire le texte'; };
+
+async function readOnce() {
+  const scores = new Map(), tags = new Set();
+  for (const binary of [false, true]) {
+    grab(ocrCanvas, 1);
+    const { data } = await worker.recognize(clean(ocrCanvas, binary));
+    const text = data.text.toUpperCase();
+    for (const code of text.match(/\b\d{10,11}\b/g) || []) if (dellTag(code)) tags.add(dellTag(code));
+    collect(text, scores);
+  }
+  if (!reading) return;
+  const read = [...scores.keys()].filter(v => !/^\d{10,11}$/.test(v)).sort((a, b) => scores.get(b) - scores.get(a));
+  const sure = [...tags].filter(t => read.some(v => loose(v) === loose(t)));
+  if (sure.length) { // tag et code concordent : ajout automatique
+    $('choix').replaceChildren(); $('sn').value = '';
+    sure.forEach(t => add(t, 'Dell vérifié'));
+    return;
+  }
+  if (document.activeElement === $('sn')) return;
+  // un code seul peut être faux d’un chiffre : jamais proposé sans avoir lu le tag
+  const found = read.length ? [...new Set([...read, ...tags])].slice(0, 4) : [];
+  if (!found.length) {
+    if (tags.size) say('Ligne « Service Tag » non lue : cadrez toute l’étiquette.');
+    return;
+  }
+  $('sn').value = found[0];
+  $('choix').replaceChildren(...found.map(v => {
+    const button = document.createElement('button');
+    button.textContent = v;
+    button.onclick = () => { stopReading(); $('sn').value = v; };
+    return button;
+  }));
+  say('Non vérifié. Touchez un numéro pour arrêter et le corriger.');
+}
+
+$('ocr').onclick = async () => {
+  if (reading) { stopReading(); say('Lecture arrêtée.'); return; }
+  if (busy || !$('video').videoWidth) return;
+  reading = busy = true;
+  $('ocr').textContent = 'Arrêter la lecture';
+  $('choix').replaceChildren();
+  say('Cadrez toute l’étiquette. Lecture en cours…');
+  try {
+    if (!worker) {
+      const w = await Tesseract.createWorker('eng', 1, {}, { load_system_dawg: '0', load_freq_dawg: '0' });
+      await w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-/:. ' });
+      worker = w;
+    }
+    while (reading) {
+      await readOnce();
+      await new Promise(done => setTimeout(done, 200));
+    }
+  } catch (e) { stopReading(); say('La lecture du texte a échoué. Vérifiez la connexion.'); }
+  busy = false;
+};
+
+$('add').onclick = () => { if (add($('sn').value, 'texte ou manuel')) { $('sn').value = ''; $('choix').replaceChildren(); } };
+
+$('export').onclick = () => {
+  const sheet = XLSX.utils.json_to_sheet(items);
+  sheet['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 22 }, { wch: 20 }, { wch: 16 }];
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, 'Inventaire');
+  XLSX.writeFile(book, 'inventaire_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+};
+
+$('clear').onclick = () => {
+  if (confirm('Effacer toute la liste ? Téléchargez d’abord le fichier Excel.')) { items = []; save(); render(); }
+};
+
+render();
+</script>
+</body>
+</html>
